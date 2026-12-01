@@ -87,6 +87,9 @@ jobs:
       # Le script est rempli comme il le serait à la main : la quatrième ligne reçoit l'adresse
       # du client — ici celle de la machine même, dont les demandes passent par sa boucle
       # locale. Ce qu'il dit va dans son journal, relu plus bas par son port.
+      # Pendant qu'il tourne, la mémoire occupée de la machine (hors cache) et son espace
+      # d'échange sont relevés toutes les deux secondes : le plus haut dit ce qu'une machine
+      # louée doit porter pour compiler le programme de lecture.
       - name: Script d'initialisation, lancé comme au premier démarrage
         run: |
           adresse=$(ip -4 -o route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
@@ -94,9 +97,17 @@ jobs:
           echo "ADRESSE=$adresse" >> "$GITHUB_ENV"
           sed "4s/.*/CLIENT=\"$adresse\"/" lecteur/location.sh > "$RUNNER_TEMP/location.sh"
           sed -n 4p "$RUNNER_TEMP/location.sh"
+          occupe() { free -m | awk '/^Mem:/ { memoire = $3 } /^Swap:/ { print memoire, $3 }'; }
+          echo "avant le script, mémoire et échange occupés (Mo) : $(occupe)"
+          ( while sleep 2; do occupe; done > "$RUNNER_TEMP/occupe.txt" ) &
+          releve=$!
           depart=$SECONDS; code=0
           sudo bash "$RUNNER_TEMP/location.sh" > "$RUNNER_TEMP/dit.txt" 2>&1 || code=$?
+          kill "$releve" 2> /dev/null || true
+          wait "$releve" 2> /dev/null || true
           echo "script : code $code, $((SECONDS - depart)) s"
+          echo "au plus pendant le script, mémoire occupée : $(cut -d' ' -f1 "$RUNNER_TEMP/occupe.txt" | sort -n | tail -n 1) Mo ; échange occupé : $(cut -d' ' -f2 "$RUNNER_TEMP/occupe.txt" | sort -n | tail -n 1) Mo ; $(wc -l < "$RUNNER_TEMP/occupe.txt") relevés"
+          grep -a -E '^(compilation : |[0-9.]+[MG][[:space:]])' "$RUNNER_TEMP/dit.txt" || true
           grep -a '^\[location ' "$RUNNER_TEMP/dit.txt" || true
           (( code == 0 )) || { tail -n 40 "$RUNNER_TEMP/dit.txt"; exit "$code"; }
       # Le journal, tel qu'un client le lirait : une connexion, et la fin du fichier. Lu même
